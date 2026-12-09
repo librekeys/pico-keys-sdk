@@ -448,7 +448,7 @@ static bool ccid_control_xfer_cb(uint8_t __unused rhport,
         }
  #endif
  */
-        return true;
+        return false;
     }
     return false;
 }

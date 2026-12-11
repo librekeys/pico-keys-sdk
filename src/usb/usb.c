@@ -164,10 +164,17 @@ void timeout_stop() {
 
 void timeout_start() {
     timeout = board_millis();
+    if (timeout == 0) {
+        timeout = 1;
+    }
 }
 
 bool is_busy() {
     return timeout > 0;
+}
+
+uint8_t card_get_locked_itf() {
+    return card_locked_itf;
 }
 
 void usb_send_event(uint32_t flag) {
@@ -193,7 +200,6 @@ void card_init_core1() {
 uint16_t finished_data_size = 0;
 
 void card_start(uint8_t itf, void *(*func)(void *)) {
-    timeout_start();
     if (card_locked_itf != itf || card_locked_func != func) {
         if (card_locked_itf != ITF_TOTAL || card_locked_func != NULL) {
             card_exit();
@@ -206,6 +212,7 @@ void card_start(uint8_t itf, void *(*func)(void *)) {
         card_locked_itf = itf;
         card_locked_func = func;
     }
+    timeout_start();
 }
 
 void card_exit() {
@@ -233,6 +240,7 @@ void card_exit() {
         hcore1 = NULL;
 #endif
     }
+    timeout_stop();
     card_locked_itf = ITF_TOTAL;
     card_locked_func = NULL;
 }
@@ -282,6 +290,9 @@ int card_status(uint8_t itf) {
             if (timeout > 0) {
                 if (timeout + timeout_counter[itf] < board_millis()) {
                     timeout = board_millis();
+                    if (timeout == 0) {
+                        timeout = 1;
+                    }
                     return PICOKEY_ERR_BLOCKED;
                 }
             }

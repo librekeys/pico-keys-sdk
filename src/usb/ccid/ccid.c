@@ -301,6 +301,17 @@ int driver_process_usb_packet_ccid(uint8_t itf, uint16_t rx_read) {
                 ccid_write_fast(itf, (const uint8_t *)ccid_resp_fast[itf], 18);
             }
             else if (ccid_header[itf]->bMessageType == CCID_XFR_BLOCK) {
+                if (is_busy()) {
+                    ccid_resp_fast[itf]->bMessageType = CCID_DATA_BLOCK_RET;
+                    ccid_resp_fast[itf]->dwLength = 2;
+                    ccid_resp_fast[itf]->bSlot = 0;
+                    ccid_resp_fast[itf]->bSeq = ccid_header[itf]->bSeq;
+                    ccid_resp_fast[itf]->abRFU0 = ccid_status;
+                    ccid_resp_fast[itf]->abRFU1 = 0;
+                    memcpy(&ccid_resp_fast[itf]->apdu, "\x6F\x00", 2);
+                    ccid_write_fast(itf, (const uint8_t *)ccid_resp_fast[itf], 12);
+                    return 0;
+                }
                 apdu.rdata = &ccid_response[itf]->apdu;
                 apdu_sent = apdu_process(itf, &ccid_header[itf]->apdu, (uint16_t)ccid_header[itf]->dwLength);
 #ifndef ENABLE_EMULATION

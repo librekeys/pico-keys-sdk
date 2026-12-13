@@ -27,8 +27,10 @@
 
 #define RANDOM_BYTES_LENGTH 32
 static uint32_t random_word[RANDOM_BYTES_LENGTH / sizeof(uint32_t)];
+static uint8_t random_index = 0;
 
 void random_init(void) {
+    random_index = 0;
     hwrng_init(random_word, RANDOM_BYTES_LENGTH / sizeof(uint32_t));
 
     for (int i = 0; i < HWRNG_PRE_LOOP; i++) {
@@ -41,6 +43,7 @@ void random_init(void) {
  */
 void random_bytes_free(const uint8_t *p) {
     (void) p;
+    random_index = 0;
     memset(random_word, 0, RANDOM_BYTES_LENGTH);
     hwrng_flush();
 }
@@ -52,6 +55,9 @@ void random_bytes_free(const uint8_t *p) {
 const uint8_t *random_bytes_get(size_t len) {
     if (len > MAX_RANDOM_BUFFER) {
         return NULL;
+    }
+    if (random_index > 0) {
+        random_bytes_free(NULL);
     }
     static uint32_t return_word[MAX_RANDOM_BUFFER / sizeof(uint32_t)];
     for (size_t ix = 0; ix < len; ix += RANDOM_BYTES_LENGTH) {
@@ -67,30 +73,31 @@ const uint8_t *random_bytes_get(size_t len) {
  */
 int random_gen(void *arg, unsigned char *out, size_t out_len) {
     uint8_t *index_p = (uint8_t *) arg;
-    uint8_t index = index_p ? *index_p : 0;
     uint8_t n;
 
     while (out_len) {
         hwrng_wait_full();
 
-        n = RANDOM_BYTES_LENGTH - index;
+        n = RANDOM_BYTES_LENGTH - random_index;
         if (n > out_len) {
             n = (uint8_t)out_len;
         }
 
-        memcpy(out, ((unsigned char *) random_word) + index, n);
+        memcpy(out, ((unsigned char *) random_word) + random_index, n);
         out += n;
         out_len -= n;
-        index += n;
+        random_index += n;
 
-        if (index >= RANDOM_BYTES_LENGTH) {
-            index = 0;
-            hwrng_flush();
+        if (random_index >= RANDOM_BYTES_LENGTH) {
+            random_bytes_free(NULL);
         }
     }
 
     if (index_p) {
-        *index_p = index;
+        *index_p = random_index;
+    }
+    else if (random_index > 0) {
+        random_bytes_free(NULL);
     }
 
     return 0;

@@ -83,10 +83,8 @@ int driver_init_hid() {
     }
 #endif
     ctap_req = (CTAPHID_FRAME *) (hid_rx[ITF_HID_CTAP].buffer + hid_rx[ITF_HID_CTAP].r_ptr);
-    apdu.header = ctap_req->init.data;
 
     ctap_resp = (CTAPHID_FRAME *) (hid_tx[ITF_HID_CTAP].buffer);
-    apdu.rdata = ctap_resp->init.data;
     memset(ctap_resp, 0, sizeof(CTAPHID_FRAME));
 
     usb_set_timeout_counter(ITF_HID, 200);
@@ -121,8 +119,12 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
     printf("get_report %d %d %d\n", itf, report_id, report_type);
     memset(buffer, 0, reqlen);
     DEBUG_PAYLOAD(buffer, reqlen);
-    if (hid_get_report_cb) {
+    if (hid_get_report_cb && !is_busy()) {
+        uint8_t *rdata_bk = apdu.rdata;
+        uint16_t rlen_bk = apdu.rlen;
         hid_get_report_cb(itf, report_id, report_type, buffer, reqlen);
+        apdu.rdata = rdata_bk;
+        apdu.rlen = rlen_bk;
     }
     return reqlen;
 }
@@ -265,6 +267,8 @@ int driver_write_hid(uint8_t itf, const uint8_t *buffer, uint16_t buffer_size) {
     return MIN(64, buffer_size);
 }
 
+extern bool cancel_button;
+
 int (*hid_set_report_cb)(uint8_t, uint8_t, hid_report_type_t, uint8_t const *, uint16_t) = NULL;
 // Invoked when received SET_REPORT control request or
 // received data on OUT endpoint ( Report ID = 0, Type = 0 )
@@ -275,6 +279,26 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
     (void) report_id;
     (void) report_type;
     printf("set_report %d %d %d\n", itf, report_id, report_type);
+    if (is_busy()) {
+        if (itf == ITF_HID_CTAP && bufsize >= 5) {
+            const CTAPHID_FRAME *req = (const CTAPHID_FRAME *) buffer;
+            if (FRAME_TYPE(req) == TYPE_INIT) {
+                if (card_get_locked_itf() == ITF_HID && req->init.cmd == CTAPHID_CANCEL && ctap_req && req->cid == ctap_req->cid) {
+                    cancel_button = true;
+                }
+                else {
+                    static CTAPHID_FRAME busy_resp;
+                    memset(&busy_resp, 0, sizeof(CTAPHID_FRAME));
+                    busy_resp.cid = req->cid;
+                    busy_resp.init.cmd = CTAPHID_ERROR;
+                    busy_resp.init.bcntl = 1;
+                    busy_resp.init.data[0] = (req->cid == 0) ? CTAP1_ERR_INVALID_CHANNEL : CTAP1_ERR_CHANNEL_BUSY;
+                    driver_write_hid(ITF_HID_CTAP, (const uint8_t *)&busy_resp, 64);
+                }
+            }
+        }
+        return;
+    }
     if (!hid_set_report_cb || hid_set_report_cb(itf, report_id, report_type, buffer, bufsize) == 0) {
         //usb_rx(itf, buffer, bufsize);
         if (itf == ITF_HID_CTAP) {
@@ -493,6 +517,7 @@ int driver_process_usb_packet_hid(uint16_t read) {
             }
 
             thread_type = 1;
+            apdu.rdata = ctap_resp->init.data;
 
             if (msg_packet.current_len == msg_packet.len && msg_packet.len > 0) {
                 apdu_sent = apdu_process(ITF_HID_CTAP, msg_packet.data, msg_packet.len);

@@ -34,6 +34,7 @@
 #include "pico/stdlib.h"
 #include "bsp/board.h"
 #include "pico/aon_timer.h"
+#include "pico/multicore.h"
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
 #include "hardware/structs/ioqspi.h"
@@ -186,7 +187,18 @@ bool __no_inline_not_in_flash_func(picok_get_bootsel_button)() {
     return button_state;
 }
 bool picok_board_button_read(void) {
-  return picok_get_bootsel_button();
+    /* Reading BOOTSEL temporarily floats the QSPI chip-select line, which
+       stops XIP flash access for both cores. Core 1 may be executing from
+       flash, so park it in its RAM lockout handler while we read the pin. */
+    if (multicore_lockout_victim_is_initialized(1)) {
+        if (!multicore_lockout_start_timeout_us(1000)) {
+            return false;
+        }
+        bool pressed = picok_get_bootsel_button();
+        multicore_lockout_end_timeout_us(1000);
+        return pressed;
+    }
+    return picok_get_bootsel_button();
 }
 #else
 bool picok_board_button_read(void) {
@@ -197,13 +209,19 @@ bool button_pressed_state = false;
 uint32_t button_pressed_time = 0;
 uint8_t button_press = 0;
 bool wait_button() {
-    /* Disabled by default. As LED may not be properly configured,
-       it will not be possible to indicate button press unless it
-       is commissioned. */
+    /* On Pico boards the BOOTSEL button is the user-presence (UP) button.
+       Enable it by default with a 15 s timeout so that an uncommissioned
+       device still enforces user presence. A commissioned up_btn of 0 keeps
+       the button disabled. */
     uint32_t button_timeout = 0;
     if (phy_data.up_btn_present) {
         button_timeout = phy_data.up_btn * 1000;
     }
+#ifdef PICO_PLATFORM
+    else {
+        button_timeout = 15000;
+    }
+#endif
     if (button_timeout == 0) {
         return false;
     }
